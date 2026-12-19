@@ -1,0 +1,36 @@
+NVU | Metal Detector - Build Android APK online
+================================================
+
+مفيش حاجة محتاجة Android Studio على جهازك.
+
+1. فك الضغط عن المشروع.
+2. افتح https://github.com/new وسجل الدخول إلى حسابك.
+3. أنشئ Repository باسم nvu-metal-detector (Private مناسب للحفاظ على ملفات المشروع).
+   لا تضف README من GitHub، لأن الملف موجود بالفعل في المشروع.
+4. من صفحة الـ Repository اختر Upload files. لو أنشأت repo وفيها ملفات، اختر Add file > Upload files.
+5. ارفع محتويات المجلد NVU_Metal_Detector_Online_Build مباشرة، وليس ملف ZIP أو المجلد الخارجي.
+   تأكد من وجود android/ و .github/ في جذر الـ repository. باقي الملفات اختيارية.
+6. اضغط Commit changes.
+7. افتح Actions.
+8. اختر Build NVU Metal Detector APK من القائمة الجانبية ثم Run workflow ثم Run workflow.
+   إذا كانت Actions غير مفعلة، فعّلها حسب صلاحيات حسابك.
+   إذا لم يظهر الـ workflow بسبب عدم رفع المجلد المخفي .github:
+     اختر Add file > Create new file.
+     اكتب اسم الملف .github/workflows/build-apk.yml وانسخ فيه محتوى BUILD_APK_WORKFLOW.txt بالكامل.
+     اعمل Commit ثم ارجع إلى Actions.
+9. انتظر حتى تظهر علامة صح خضراء بجوار عملية البناء.
+10. افتح عملية البناء الناجحة، ومن Artifacts حمل NVU-Metal-Detector-Android.
+11. فك ضغط الملف الذي تم تنزيله، وانقل NVU_Metal_Detector.apk إلى الهاتف Android.
+12. تأكد أن Metal Detector الأصلي من Smart Tools co. مثبت:
+    https://play.google.com/store/apps/details?id=kr.sira.metal
+13. ثبت الـ APK على جهاز مصرح لك باستخدامه (وافِق على تثبيت هذا الملف فقط إذا احتاج الهاتف).
+14. افتح NVU Metal Detector واضغط START DETECTION؛ الواجهة ستطلب فتح التطبيق المثبت.
+    لا يحتاج اللابتوب، ولا يحتاج الإنترنت أثناء فتح التطبيق المثبت.
+
+الاحتياطات:
+- الـ APK الناتج Debug موقّع بمفتاح تجريبي لا يصلح لنشر رسمي؛ لا تستخدمه كتوزيع إنتاجي.
+- يقتصر زر Start على التطبيق المثبت. إذا لم يكن موجودًا، تظهر رسالة مع رابط Google Play.
+- المشروع غير منشور حالياً. إعداد البناء جاهز، لكن يجب تشغيل GitHub Actions للتحقق من التجميع،
+  ثم اختبار الفتح على الهاتف الحقيقي.
+- GitHub قد يحدد حصة تشغيل ومساحة تخزين حسب خطة الحساب؛ لا حاجة لتفعيل مدفوعات لهذه الخطوات.
+- لا يجوز استخدام حساس الهاتف بدلاً من معدات التفتيش الأمني المعتمدة.
