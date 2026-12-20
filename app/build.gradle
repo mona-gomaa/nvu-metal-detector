@@ -1,0 +1,25 @@
+plugins {
+    id 'com.android.application'
+}
+android {
+    namespace 'edu.nvu.metallauncher'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'edu.nvu.metaldetector'
+        minSdk 23
+        targetSdk 35
+        versionCode 2
+        versionName '2.0'
+    }
+
+    // The native screens use resources; do not package obsolete launcher assets.
+    sourceSets {
+        main { assets.srcDirs = [] }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
