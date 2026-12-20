@@ -57,7 +57,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         magnetometer = sensorManager == null ? null : sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
-        try { tone = new ToneGenerator(AudioManager.STREAM_MUSIC, 50); }
+        try { tone = new ToneGenerator(AudioManager.STREAM_MUSIC, 100); }
         catch (RuntimeException ignored) { tone = null; }
         getWindow().setStatusBarColor(LIGHT);
         getWindow().setNavigationBarColor(LIGHT);
