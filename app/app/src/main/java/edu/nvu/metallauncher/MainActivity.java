@@ -39,15 +39,16 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final int WHITE = Color.WHITE;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final MagneticMonitor monitor = new MagneticMonitor();
+    private final MagneticMonitor.AlarmGate alarmGate = new MagneticMonitor.AlarmGate();
     private SensorManager sensorManager;
     private Sensor magnetometer;
     private AudioManager audioManager;
     private ToneGenerator tone;
     private boolean foreground, measuring, soundLoop, accurate = true, toneFailed;
     private long lastReadingAt, lastUiAt;
-    private TextView status, fieldValue, detail, audioNote;
+    private TextView status, fieldValue, detail, audioNote, diagnostic;
     private LinearLayout statusCard;
-    private String previousState = "";
+    private String previousState = "", previousDetail = "";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -97,7 +98,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         add(root, text("Nile Valley University", 22, DEEP, true), 10);
         add(root, text("Faculty of Computers and Artificial Intelligence", 13, MUTED, false), 4);
         add(root, text("NVU Metal Sensor", 29, NAVY, true), 27);
-        add(root, text("Automatic detection mode", 14, MUTED, true), 4);
+        add(root, text("Automatic detection mode · V4", 14, MUTED, true), 4);
         statusCard = column();
         statusCard.setPadding(dp(18), dp(28), dp(18), dp(28));
         statusCard.setBackground(rounded(DEEP, 22));
@@ -109,6 +110,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         add(statusCard, detail, 12);
         add(root, statusCard, 25);
         audioNote = text("Alarm sound enabled", 13, MUTED, false); add(root, audioNote, 16);
+        diagnostic = text("Change — µT  ·  Auto threshold — µT", 12, MUTED, false);
+        add(root, diagnostic, 7);
         add(root, text("Magnetic-field changes are not proof of a phone. No alert does not mean a phone is absent.", 13, MUTED, false), 18);
         scroll.addView(root, new ScrollView.LayoutParams(-1,-2));
         if (Build.VERSION.SDK_INT >= 30) {
@@ -126,13 +129,17 @@ public class MainActivity extends Activity implements SensorEventListener {
         // Avoid recreating the card background for every sensor sample.
         if (!previousState.equals(label)) {
             previousState = label;
-            status.setText(label); detail.setText(message);
+            status.setText(label);
             statusCard.setBackground(rounded(color, 22));
+        }
+        if (!previousDetail.equals(message)) {
+            previousDetail = message; detail.setText(message);
         }
     }
     private void resetCalibration() {
         monitor.reset(); stopAudio(); fieldValue.setText("— µT");
-        setStatus("CALIBRATING…", "Automatic setup. Hold this device away from nearby phones and metal for a moment.", DEEP);
+        diagnostic.setText("Change — µT  ·  Auto threshold — µT");
+        setStatus("CALIBRATING…", "Automatic setup. Start away from nearby phones and metal.", DEEP);
     }
     private void startMeasurement() {
         if (!foreground || measuring) return;
@@ -160,6 +167,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (sensorManager != null) sensorManager.unregisterListener(this);
         handler.removeCallbacks(watchdog); handler.removeCallbacks(retry);
         monitor.reset(); stopAudio(); fieldValue.setText("— µT");
+        diagnostic.setText("Change — µT  ·  Auto threshold — µT");
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private final Runnable watchdog = new Runnable() {
@@ -179,7 +187,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (now - lastReadingAt > 2000) resetCalibration();
         lastReadingAt = now;
         if (e.accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) {
-            if (accurate) { monitor.reset(); stopAudio(); fieldValue.setText("— µT"); }
+            if (accurate) { monitor.reset(); stopAudio(); fieldValue.setText("— µT"); diagnostic.setText("Change — µT  ·  Auto threshold — µT"); }
             accurate = false;
             setStatus("UNRELIABLE SENSOR", "Waiting for a reliable sensor reading. No reliable detection is available.", RED);
             return;
@@ -188,49 +196,69 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (!monitor.sample(e.values[0], e.values[1], e.values[2], now)) { resetCalibration(); return; }
         if (now - lastUiAt >= 100) {
             fieldValue.setText(String.format(Locale.US, "%.1f µT", monitor.field()));
+            diagnostic.setText(monitor.isCalibrated()
+                    ? String.format(Locale.US, "Change %.1f µT  ·  Auto threshold %.1f µT", monitor.deviation(), monitor.threshold())
+                    : "Change — µT  ·  Auto threshold — µT");
             boolean muted = audioManager != null && audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0;
             audioNote.setText(tone == null || toneFailed ? "Alarm sound unavailable on this device."
                     : muted ? "Device media volume is muted." : "Alarm sound enabled · maximum app volume");
             lastUiAt = now;
         }
+        updateAlarm();
         if (!monitor.isCalibrated()) {
-            setStatus("CALIBRATING…", "Automatic setup. Hold this device away from nearby phones and metal for a moment.", DEEP);
+            if (monitor.isUnstable()) setStatus("UNSTABLE FIELD", "Waiting for stable readings. Automatic calibration is retrying.", DEEP);
+            else setStatus("CALIBRATING…", "Automatic setup. Start away from nearby phones and metal.", DEEP);
         } else if (monitor.isAlert()) {
-            setStatus("FIELD CHANGE DETECTED", "Check the source of the magnetic change.", RED);
+            setStatus("FIELD CHANGE DETECTED", tone == null ? "Audio unavailable. Check the visual alert." : soundLoop
+                    ? "Magnetic change confirmed. Short audible alert."
+                    : alarmGate.consumed(monitor.eventId())
+                        ? "Sound finished. Monitoring the persistent change."
+                        : "Magnetic change confirmed. Waiting for the alarm's quiet gap.", RED);
+        } else if (monitor.wasRebased()) {
+            setStatus("SCANNING", "Baseline updated automatically. Existing objects remain unknown.", GREEN);
         } else {
             setStatus("SCANNING", "Monitoring magnetic-field changes automatically.", GREEN);
         }
-        updateAlarm();
     }
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {
         if (measuring && sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD && accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) {
             accurate = false;
             monitor.reset(); stopAudio(); fieldValue.setText("— µT");
+            diagnostic.setText("Change — µT  ·  Auto threshold — µT");
             setStatus("UNRELIABLE SENSOR", "Waiting for a reliable sensor reading. No reliable detection is available.", RED);
         }
     }
+    private boolean alarmEligible() {
+        return foreground && measuring && accurate && monitor.isAlert() && tone != null
+                && SystemClock.elapsedRealtime() - lastReadingAt <= 1200;
+    }
     private final Runnable pulse = new Runnable() {
         @Override public void run() {
-            if (!soundLoop || !foreground || !measuring || !monitor.isAlert() || !accurate
-                    || SystemClock.elapsedRealtime() - lastReadingAt > 1500) {
+            long now = SystemClock.elapsedRealtime();
+            if (!soundLoop || !alarmGate.update(monitor.eventId(), now, alarmEligible())) {
                 stopAudio(); return;
             }
-            if (tone != null) {
-                try { toneFailed = !tone.startTone(ToneGenerator.TONE_DTMF_9, 400); }
-                catch (RuntimeException ignored) { toneFailed = true; }
-            }
-            handler.postDelayed(this, 500);
+            long remaining = alarmGate.remaining(now);
+            int duration = (int)Math.min(320, remaining);
+            if (duration <= 0) { stopAudio(); return; }
+            try { toneFailed = !tone.startTone(ToneGenerator.TONE_DTMF_9, duration); }
+            catch (RuntimeException ignored) { toneFailed = true; }
+            // Each tone is itself bounded, even if the UI thread stalls.
+            handler.postDelayed(this, Math.min(430, remaining));
         }
     };
     private void updateAlarm() {
-        if (foreground && measuring && accurate && monitor.isAlert() && tone != null) {
+        long now = SystemClock.elapsedRealtime();
+        if (alarmGate.update(monitor.eventId(), now, alarmEligible())) {
             if (!soundLoop) { soundLoop = true; handler.post(pulse); }
         } else if (soundLoop) stopAudio();
     }
     private void stopAudio() {
-        soundLoop = false;
+        soundLoop = false; alarmGate.cancel();
         handler.removeCallbacks(pulse);
-        if (tone != null) tone.stopTone();
+        if (tone != null) {
+            try { tone.stopTone(); } catch (RuntimeException ignored) {}
+        }
     }
     @Override protected void onResume() {
         super.onResume(); foreground = true;
