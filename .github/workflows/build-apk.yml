@@ -1,4 +1,4 @@
-name: Build NVU Standalone Metal Sensor
+name: Build NVU Metal Sensor Auto V3
 
 on:
   workflow_dispatch:
@@ -15,18 +15,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Verify standalone version
-        run: |
-          grep -F "applicationId 'edu.nvu.metaldetector'" app/build.gradle
-          test -f app/src/main/java/edu/nvu/metallauncher/MagneticMonitor.java
-
       - name: Build APK
+        working-directory: app
         run: |
+          grep -F "versionName '3.0'" app/build.gradle
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
-          name: NVU-Metal-Sensor-Standalone
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: NVU-Metal-Sensor-Auto-V3
+          path: app/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
