@@ -20,6 +20,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -39,12 +40,14 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final int WHITE = Color.WHITE;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final MagneticMonitor monitor = new MagneticMonitor();
-    private final MagneticMonitor.AlarmGate alarmGate = new MagneticMonitor.AlarmGate();
+    private final MagneticMonitor.AlarmLatch alarmLatch = new MagneticMonitor.AlarmLatch();
     private SensorManager sensorManager;
     private Sensor magnetometer;
     private AudioManager audioManager;
     private ToneGenerator tone;
     private boolean foreground, measuring, soundLoop, accurate = true, toneFailed;
+    private boolean requested; // Explicit START only; retries may never override STOP.
+    private Button startButton, stopButton;
     private long lastReadingAt, lastUiAt;
     private TextView status, fieldValue, detail, audioNote, diagnostic;
     private LinearLayout statusCard;
@@ -98,18 +101,30 @@ public class MainActivity extends Activity implements SensorEventListener {
         add(root, text("Nile Valley University", 22, DEEP, true), 10);
         add(root, text("Faculty of Computers and Artificial Intelligence", 13, MUTED, false), 4);
         add(root, text("NVU Metal Sensor", 29, NAVY, true), 27);
-        add(root, text("Automatic detection mode · V4", 14, MUTED, true), 4);
+        add(root, text("Manual alarm stop · V6", 14, MUTED, true), 4);
         statusCard = column();
         statusCard.setPadding(dp(18), dp(28), dp(18), dp(28));
         statusCard.setBackground(rounded(DEEP, 22));
-        status = text("INITIALIZING", 25, WHITE, true);
+        status = text("READY", 25, WHITE, true);
         add(statusCard, status, 0);
         fieldValue = text("— µT", 36, WHITE, true);
         add(statusCard, fieldValue, 20);
-        detail = text("Automatic calibration", 15, WHITE, false);
+        detail = text("Press START to calibrate and scan. END / STOP silences the alarm.", 15, WHITE, false);
         add(statusCard, detail, 12);
         add(root, statusCard, 25);
-        audioNote = text("Alarm sound enabled", 13, MUTED, false); add(root, audioNote, 16);
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        startButton = controlButton("START", GREEN);
+        stopButton = controlButton("END / STOP", RED);
+        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, dp(56), 1);
+        first.rightMargin = dp(10);
+        controls.addView(startButton, first);
+        controls.addView(stopButton, new LinearLayout.LayoutParams(0, dp(56), 1));
+        add(root, controls, 18);
+        startButton.setOnClickListener(v -> beginSession());
+        stopButton.setOnClickListener(v -> endSession());
+        updateControls();
+        audioNote = text("Alarm off until START", 13, MUTED, false); add(root, audioNote, 16);
         diagnostic = text("Change — µT  ·  Auto threshold — µT", 12, MUTED, false);
         add(root, diagnostic, 7);
         add(root, text("Magnetic-field changes are not proof of a phone. No alert does not mean a phone is absent.", 13, MUTED, false), 18);
@@ -125,6 +140,38 @@ public class MainActivity extends Activity implements SensorEventListener {
         setContentView(scroll); scroll.requestApplyInsets();
     }
 
+    private Button controlButton(String label, int color) {
+        Button b = new Button(this);
+        b.setText(label); b.setAllCaps(false);
+        b.setTextSize(16); b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        b.setTextColor(WHITE);
+        b.setBackground(rounded(color, 14));
+        b.setMinHeight(dp(48));
+        return b;
+    }
+    private void updateControls() {
+        startButton.setEnabled(!requested);
+        startButton.setAlpha(requested ? 0.45f : 1f);
+        stopButton.setEnabled(requested);
+        stopButton.setAlpha(requested ? 1f : 0.45f);
+    }
+    private void beginSession() {
+        if (!foreground || requested) return;
+        requested = true;
+        alarmLatch.start();
+        updateControls();
+        audioNote.setText(tone == null ? "Alarm sound unavailable on this device." : "Alarm sound enabled · maximum app volume");
+        startMeasurement();
+    }
+    private void endSession() {
+        // Disable the session before canceling callbacks or unregistering sensors.
+        requested = false;
+        alarmLatch.stop();
+        stopMeasurement();
+        updateControls();
+        setStatus("STOPPED", "Detection and alarm stopped. Press START to begin again.", DEEP);
+        audioNote.setText("Alarm off until START");
+    }
     private void setStatus(String label, String message, int color) {
         // Avoid recreating the card background for every sensor sample.
         if (!previousState.equals(label)) {
@@ -142,8 +189,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         setStatus("CALIBRATING…", "Automatic setup. Start away from nearby phones and metal.", DEEP);
     }
     private void startMeasurement() {
-        if (!foreground || measuring) return;
+        if (!foreground || !requested || measuring || alarmLatch.isLatched()) return;
         if (magnetometer == null || sensorManager == null) {
+            requested = false;
+            alarmLatch.stop();
+            updateControls();
+            audioNote.setText("Alarm off · sensor unavailable");
             setStatus("SENSOR UNAVAILABLE", "This device has no supported magnetic-field sensor.", RED);
             return;
         }
@@ -161,18 +212,21 @@ public class MainActivity extends Activity implements SensorEventListener {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         handler.removeCallbacks(watchdog); handler.postDelayed(watchdog, 1000);
     }
-    private final Runnable retry = () -> { if (foreground && !measuring) startMeasurement(); };
-    private void stopMeasurement() {
+    private final Runnable retry = () -> { if (foreground && requested && !measuring) startMeasurement(); };
+    private void haltSensor() {
         measuring = false;
         if (sensorManager != null) sensorManager.unregisterListener(this);
         handler.removeCallbacks(watchdog); handler.removeCallbacks(retry);
+    }
+    private void stopMeasurement() {
+        haltSensor();
         monitor.reset(); stopAudio(); fieldValue.setText("— µT");
         diagnostic.setText("Change — µT  ·  Auto threshold — µT");
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private final Runnable watchdog = new Runnable() {
         @Override public void run() {
-            if (!foreground || !measuring) return;
+            if (!foreground || !requested || !measuring) return;
             if (SystemClock.elapsedRealtime() - lastReadingAt > 4000) {
                 stopMeasurement();
                 setStatus("NO SENSOR DATA", "Sensor data interrupted. Retrying automatically.", RED);
@@ -182,7 +236,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     };
     @Override public void onSensorChanged(SensorEvent e) {
-        if (!foreground || !measuring || e.sensor.getType() != Sensor.TYPE_MAGNETIC_FIELD || e.values.length < 3) return;
+        if (!foreground || !requested || !measuring || e.sensor.getType() != Sensor.TYPE_MAGNETIC_FIELD || e.values.length < 3) return;
         long now = SystemClock.elapsedRealtime();
         if (now - lastReadingAt > 2000) resetCalibration();
         lastReadingAt = now;
@@ -204,16 +258,18 @@ public class MainActivity extends Activity implements SensorEventListener {
                     : muted ? "Device media volume is muted." : "Alarm sound enabled · maximum app volume");
             lastUiAt = now;
         }
-        updateAlarm();
+        if (alarmLatch.observe(monitor.isCalibrated() && monitor.isAlert())) {
+            // Preserve the confirmed event on screen. No more sensor readings or
+            // automatic retries may clear this latch or re-trigger the alarm.
+            haltSensor();
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            setStatus("ALARM ACTIVE", "Magnetic change detected. Press END / STOP to silence and reset.", RED);
+            if (!soundLoop) { soundLoop = true; handler.post(pulse); }
+            return;
+        }
         if (!monitor.isCalibrated()) {
             if (monitor.isUnstable()) setStatus("UNSTABLE FIELD", "Waiting for stable readings. Automatic calibration is retrying.", DEEP);
             else setStatus("CALIBRATING…", "Automatic setup. Start away from nearby phones and metal.", DEEP);
-        } else if (monitor.isAlert()) {
-            setStatus("FIELD CHANGE DETECTED", tone == null ? "Audio unavailable. Check the visual alert." : soundLoop
-                    ? "Magnetic change confirmed. Short audible alert."
-                    : alarmGate.consumed(monitor.eventId())
-                        ? "Sound finished. Monitoring the persistent change."
-                        : "Magnetic change confirmed. Waiting for the alarm's quiet gap.", RED);
         } else if (monitor.wasRebased()) {
             setStatus("SCANNING", "Baseline updated automatically. Existing objects remain unknown.", GREEN);
         } else {
@@ -221,7 +277,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {
-        if (measuring && sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD && accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) {
+        if (requested && measuring && sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD && accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) {
             accurate = false;
             monitor.reset(); stopAudio(); fieldValue.setText("— µT");
             diagnostic.setText("Change — µT  ·  Auto threshold — µT");
@@ -229,32 +285,28 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
     private boolean alarmEligible() {
-        return foreground && measuring && accurate && monitor.isAlert() && tone != null
-                && SystemClock.elapsedRealtime() - lastReadingAt <= 1200;
+        return foreground && requested && alarmLatch.isLatched();
     }
     private final Runnable pulse = new Runnable() {
         @Override public void run() {
-            long now = SystemClock.elapsedRealtime();
-            if (!soundLoop || !alarmGate.update(monitor.eventId(), now, alarmEligible())) {
+            if (!soundLoop || !alarmEligible()) {
                 stopAudio(); return;
             }
-            long remaining = alarmGate.remaining(now);
-            int duration = (int)Math.min(320, remaining);
-            if (duration <= 0) { stopAudio(); return; }
-            try { toneFailed = !tone.startTone(ToneGenerator.TONE_DTMF_9, duration); }
-            catch (RuntimeException ignored) { toneFailed = true; }
-            // Each tone is itself bounded, even if the UI thread stalls.
-            handler.postDelayed(this, Math.min(430, remaining));
+            // Repeat finite pulses, with a short gap. There is no session timeout.
+            // A finite individual tone prevents a stuck UI from leaving a tone on.
+            if (tone != null) {
+                try { toneFailed = !tone.startTone(ToneGenerator.TONE_DTMF_9, 450); }
+                catch (RuntimeException ignored) { toneFailed = true; }
+            }
+            boolean muted = audioManager != null && audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0;
+            audioNote.setText(tone == null || toneFailed ? "Alarm audio unavailable. Press END / STOP to reset."
+                    : muted ? "Media volume muted. Raise volume to hear the alarm."
+                    : "Alarm sounding · press END / STOP to silence");
+            handler.postDelayed(this, 540);
         }
     };
-    private void updateAlarm() {
-        long now = SystemClock.elapsedRealtime();
-        if (alarmGate.update(monitor.eventId(), now, alarmEligible())) {
-            if (!soundLoop) { soundLoop = true; handler.post(pulse); }
-        } else if (soundLoop) stopAudio();
-    }
     private void stopAudio() {
-        soundLoop = false; alarmGate.cancel();
+        soundLoop = false;
         handler.removeCallbacks(pulse);
         if (tone != null) {
             try { tone.stopTone(); } catch (RuntimeException ignored) {}
@@ -267,16 +319,18 @@ public class MainActivity extends Activity implements SensorEventListener {
             try { tone = new ToneGenerator(AudioManager.STREAM_MUSIC, ToneGenerator.MAX_VOLUME); }
             catch (RuntimeException ignored) { tone = null; }
         }
-        audioNote.setText(tone == null ? "Alarm sound unavailable on this device." : "Alarm sound enabled");
-        startMeasurement();
+        // Never start or resume a scan without a new explicit START tap.
+        updateControls();
+        audioNote.setText("Alarm off until START");
     }
     @Override protected void onPause() {
-        foreground = false; stopMeasurement();
+        foreground = false;
+        if (requested) endSession(); else stopMeasurement();
         if (tone != null) { tone.release(); tone = null; }
         super.onPause();
     }
     @Override protected void onDestroy() {
-        foreground = false; stopMeasurement(); handler.removeCallbacksAndMessages(null);
+        foreground = false; requested = false; alarmLatch.stop(); stopMeasurement(); handler.removeCallbacksAndMessages(null);
         if (tone != null) { tone.release(); tone = null; }
         super.onDestroy();
     }

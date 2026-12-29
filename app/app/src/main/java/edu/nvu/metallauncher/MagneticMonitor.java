@@ -126,26 +126,18 @@ public final class MagneticMonitor {
     public double threshold() { return threshold; }
 
     /**
-     * Finite one-shot audible alarm for each confirmed event.
-     * A persistent disturbance cannot restart its own sound.
-     * A new event during the cooldown may sound only once the quiet gap expires.
+     * Manual acknowledgement alarm: once a confirmed event occurs during
+     * an armed session, it stays latched regardless of later sensor values.
+     * END, or lifecycle shutdown, explicitly disarms the session.
      */
-    public static final class AlarmGate {
-        public static final long BURST_MS = 1500;
-        public static final long QUIET_GAP_MS = 1200;
-        private long consumedId, playingId, deadline, nextAllowed;
-        public boolean update(long id, long now, boolean eligible) {
-            if (!eligible || id <= 0) { playingId = 0; return false; }
-            if (playingId != 0 && (playingId != id || now >= deadline)) playingId = 0;
-            if (playingId == id) return true;
-            if (id == consumedId || now < nextAllowed) return false;
-            consumedId = playingId = id;
-            deadline = now + BURST_MS;
-            nextAllowed = deadline + QUIET_GAP_MS;
-            return true;
+    public static final class AlarmLatch {
+        private boolean armed, latched;
+        public void start() { armed = true; latched = false; }
+        public boolean observe(boolean confirmed) {
+            if (armed && confirmed) latched = true;
+            return armed && latched;
         }
-        public long remaining(long now) { return playingId == 0 ? 0 : Math.max(0, deadline - now); }
-        public void cancel() { playingId = 0; }
-        public boolean consumed(long id) { return id > 0 && id == consumedId; }
+        public boolean isLatched() { return armed && latched; }
+        public void stop() { armed = false; latched = false; }
     }
 }
